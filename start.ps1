@@ -76,11 +76,14 @@ if ($Tunnel) {
     # 설치 직후에는 열려 있던 터미널의 PATH에 없을 수 있어 기본 설치 위치도 찾는다
     $cf = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
     if (-not $cf) {
-        $cf = @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe") |
+        # winget이 없는 PC는 GitHub 릴리스의 cloudflared.exe를 %LOCALAPPDATA%\cloudflared 에 둔다
+        $cf = @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe", "$env:LOCALAPPDATA\cloudflared\cloudflared.exe") |
             Where-Object { Test-Path $_ } | Select-Object -First 1
     }
     if (-not $cf) {
         Write-Host "cloudflared가 없습니다. 설치: winget install --id Cloudflare.cloudflared"
+        Write-Host "  (winget이 없으면 https://github.com/cloudflare/cloudflared/releases 의 cloudflared-windows-amd64.exe 를"
+        Write-Host "   $env:LOCALAPPDATA\cloudflared\cloudflared.exe 로 저장)"
         exit 1
     }
     Start-Process $cf -ArgumentList "tunnel", "--metrics", "127.0.0.1:20241", "--url", "http://localhost:8000" -WindowStyle Minimized
@@ -106,4 +109,7 @@ Write-Host "  비밀번호: .env 의 ACCESS_PASSWORD (바꾸기: .\start.ps1 -Se
 Write-Host "  끄려면 Ctrl+C"
 Write-Host ""
 Start-Process $openUrl
+# Hugging Face Xet 다운로드가 0바이트에서 멈추는 경우가 있어 일반 HTTP 다운로드를 쓴다 (첫 실행 때 모델 받기)
+$env:HF_HUB_DISABLE_XET = "1"
+$env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
 .\.venv\Scripts\python -m uvicorn backend.app:app --host 0.0.0.0 --port 8000

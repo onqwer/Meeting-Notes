@@ -5,6 +5,9 @@ import { recorderOptions, type DetectedEnv, type Role } from "../lib/env";
 import { ChunkRecorder, ChunkUploader } from "../lib/recorder";
 import { MinutesView } from "./MinutesView";
 
+const SSE_FALLBACK_MS = 5000; // 이 시간 안에 snapshot이 안 오면 폴링으로 전환
+const POLL_MS = 2500;
+
 interface Props {
   meetingId: string;
   role: Role;
@@ -19,15 +22,27 @@ export function MeetingView({ meetingId, role, env, onBack }: Props) {
   const [connected, setConnected] = useState(false);
   const [err, setErr] = useState("");
 
+  const [polling, setPolling] = useState(false);
+  const sseOk = useRef(false);
+
   const reload = useCallback(() => api.get(meetingId).then(setMeeting).catch((e) => setErr(e.message)), [meetingId]);
 
   // 실시간 이벤트 구독 (SSE). 끊기면 브라우저가 자동 재연결하고, 재연결 때 전체 상태(snapshot)를 다시 받는다.
+  // cloudflared 빠른 터널(trycloudflare)은 SSE 본문을 스트림이 끝날 때까지 묶어 두므로,
+  // 연결 후 몇 초 안에 snapshot이 오지 않으면 주기적 조회(폴링)로 대신한다.
   useEffect(() => {
     reload();
+    sseOk.current = false;
+    setPolling(false);
+    const fallback = window.setTimeout(() => {
+      if (!sseOk.current) setPolling(true);
+    }, SSE_FALLBACK_MS);
     const es = new EventSource(api.streamUrl(meetingId));
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.addEventListener("snapshot", (e) => {
+      sseOk.current = true;
+      setPolling(false);
       const m = JSON.parse((e as MessageEvent).data) as Meeting;
       setMeeting(m);
       setSubs(m.subtitles ?? []);
@@ -43,8 +58,38 @@ export function MeetingView({ meetingId, role, env, onBack }: Props) {
       setMeeting((m) => (m ? { ...m, status: d.status, stage: d.stage ?? "", error: d.error ?? m.error } : m));
       if (d.status === "completed" || d.status === "failed") reload();
     });
-    return () => es.close();
+    return () => {
+      window.clearTimeout(fallback);
+      es.close();
+    };
   }, [meetingId, reload]);
+
+  // SSE가 막혔을 때의 대체 경로: 회의가 끝날 때까지 전체 상태를 주기적으로 다시 읽는다.
+  const done = meeting?.status === "completed";
+  useEffect(() => {
+    if (!polling || done) return;
+    let stopped = false;
+    const tick = () =>
+      api
+        .get(meetingId)
+        .then((m) => {
+          if (stopped) return;
+          setMeeting(m);
+          // 새 자막이 없으면 같은 배열을 유지해 자동 스크롤이 매번 일어나지 않게 한다
+          setSubs((prev) => (prev.length === (m.subtitles?.length ?? 0) ? prev : m.subtitles ?? []));
+          setSummary(m.live_summary);
+          setConnected(true);
+        })
+        .catch(() => {
+          if (!stopped) setConnected(false);
+        });
+    void tick();
+    const id = window.setInterval(() => void tick(), POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+    };
+  }, [polling, done, meetingId]);
 
   if (!meeting) {
     return <main className="meeting">{err ? <p className="error">{err}</p> : <p className="muted">불러오는 중…</p>}</main>;
@@ -62,7 +107,16 @@ export function MeetingView({ meetingId, role, env, onBack }: Props) {
         </button>
         <Title meeting={meeting} onSaved={reload} />
         <span className={`badge ${meeting.status}`}>{STATUS_LABEL[meeting.status]}</span>
-        <span className={`dot ${connected ? "on" : ""}`} title={connected ? "실시간 연결됨" : "연결 끊김 (자동 재연결 중)"} />
+        <span
+          className={`dot ${connected ? "on" : ""}`}
+          title={
+            connected
+              ? polling
+                ? `연결됨 (${POLL_MS / 1000}초마다 새로 읽기)`
+                : "실시간 연결됨"
+              : "연결 끊김 (자동 재연결 중)"
+          }
+        />
       </div>
 
       {showRecorder && <RecorderPanel meeting={meeting} env={env} onFinished={reload} compact={role === "recorder"} />}
