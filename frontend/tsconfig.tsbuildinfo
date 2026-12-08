@@ -1,1 +1,0 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/components/meetingview.tsx","./src/components/minutesview.tsx","./src/lib/api.ts","./src/lib/chunkstore.ts","./src/lib/env.ts","./src/lib/markdown.ts","./src/lib/recorder.ts","./vite.config.ts"],"version":"5.6.3"}
