@@ -1,0 +1,10 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+python-multipart>=0.0.12
+faster-whisper>=1.1
+soundfile>=0.12
+httpx>=0.27
+# Windows + NVIDIA GPU용 CUDA 라이브러리 (faster-whisper가 사용)
+nvidia-cublas-cu12; sys_platform == "win32"
+nvidia-cudnn-cu12==9.*; sys_platform == "win32"
+# 화자분리(선택): pip install pyannote.audio  → .env에 HF_TOKEN 설정

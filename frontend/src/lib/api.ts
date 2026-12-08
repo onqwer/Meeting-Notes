@@ -1,0 +1,93 @@
+export type MeetingStatus = "recording" | "processing_final" | "completed" | "failed";
+
+export const STATUS_LABEL: Record<MeetingStatus, string> = {
+  recording: "진행 중",
+  processing_final: "회의록 작성 중",
+  completed: "완료",
+  failed: "실패",
+};
+
+export interface LiveSummary {
+  summary?: string;
+  topics?: string[];
+  action_items?: string[];
+  updated_at?: string;
+}
+
+export interface Utterance {
+  speaker: string;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface Subtitle {
+  seq: number;
+  text: string;
+}
+
+export interface Meeting {
+  id: string;
+  code: string;
+  title: string;
+  status: MeetingStatus;
+  stage: string;
+  created_at: number;
+  live_summary: LiveSummary | null;
+  utterances: Utterance[] | null;
+  minutes: string | null;
+  speaker_names: Record<string, string> | null;
+  error: string | null;
+  subtitles?: Subtitle[];
+  max_seq?: number;
+}
+
+export interface Health {
+  stt: { device?: string; model?: string; loading?: boolean };
+  llm: { available: boolean; model?: string; reason?: string };
+  diarization: { available: boolean; reason?: string; note?: string };
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init);
+  if (!res.ok) {
+    let detail = `${res.status}`;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* 본문 없음 */
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+const json = (body: unknown): RequestInit => ({
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const api = {
+  health: () => req<Health>("/api/health"),
+  list: () => req<Meeting[]>("/api/meetings"),
+  create: (title: string) => req<Meeting>("/api/meetings", { method: "POST", ...json({ title }) }),
+  get: (id: string) => req<Meeting>(`/api/meetings/${encodeURIComponent(id)}`),
+  byCode: (code: string) => req<Meeting>(`/api/meetings/by-code/${encodeURIComponent(code)}`),
+  finish: (id: string, numSpeakers?: number) =>
+    req<{ status: MeetingStatus }>(`/api/meetings/${encodeURIComponent(id)}/finish`, {
+      method: "POST",
+      ...json({ num_speakers: numSpeakers ?? null }),
+    }),
+  setSpeakers: (id: string, names: Record<string, string>) =>
+    req(`/api/meetings/${encodeURIComponent(id)}/speakers`, { method: "PUT", ...json({ names }) }),
+  rename: (id: string, title: string) =>
+    req(`/api/meetings/${encodeURIComponent(id)}/title`, { method: "PUT", ...json({ title }) }),
+  upload: (file: File, title: string) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("title", title);
+    return req<Meeting>("/api/upload", { method: "POST", body: fd });
+  },
+  streamUrl: (id: string) => `/api/meetings/${encodeURIComponent(id)}/stream`,
+  chunkUrl: (id: string) => `/api/meetings/${encodeURIComponent(id)}/chunks`,
+};
