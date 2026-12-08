@@ -23,6 +23,8 @@ def _pick_model(client: httpx.Client) -> str:
 
 
 def status() -> dict[str, Any]:
+    if not config.LLM_BASE_URL:
+        return {"available": False, "reason": "사용 안 함 (LLM_BASE_URL 비어 있음)"}
     try:
         with httpx.Client(timeout=2.0) as c:
             return {"available": True, "model": _pick_model(c), "base_url": config.LLM_BASE_URL}
@@ -31,6 +33,8 @@ def status() -> dict[str, Any]:
 
 
 def chat(system: str, user: str, timeout: float = 300.0) -> str:
+    if not config.LLM_BASE_URL:
+        raise RuntimeError("요약 LLM 사용 안 함")
     with httpx.Client(timeout=timeout, headers={"Authorization": f"Bearer {config.LLM_API_KEY}"}) as c:
         model = _pick_model(c)
         r = c.post(

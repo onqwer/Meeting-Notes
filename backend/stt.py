@@ -38,6 +38,15 @@ _load_lock = threading.Lock()
 _infer_lock = threading.Lock()  # GPU 메모리 8GB 보호: 추론은 한 번에 하나씩
 
 
+def _has_cuda() -> bool:
+    try:
+        import ctranslate2
+
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _try_load(device: str) -> WhisperModel:
     if device == "cuda":
         m = WhisperModel(config.WHISPER_MODEL, device="cuda", compute_type="float16")
@@ -45,7 +54,7 @@ def _try_load(device: str) -> WhisperModel:
         list(m.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language=config.LANGUAGE)[0])
         _model_info.update(device="cuda", model=config.WHISPER_MODEL)
         return m
-    m = WhisperModel(config.WHISPER_CPU_MODEL, device="cpu", compute_type="int8")
+    m = WhisperModel(config.WHISPER_CPU_MODEL, device="cpu", compute_type="int8", cpu_threads=config.CPU_THREADS)
     _model_info.update(device="cpu", model=config.WHISPER_CPU_MODEL)
     return m
 
@@ -56,6 +65,8 @@ def get_model() -> WhisperModel:
         if _model is not None:
             return _model
         order = {"cuda": ["cuda"], "cpu": ["cpu"]}.get(config.WHISPER_DEVICE, ["cuda", "cpu"])
+        if "cpu" in order and not _has_cuda():
+            order = ["cpu"]  # 그램처럼 NVIDIA GPU가 없으면 큰 GPU 모델을 받지 않고 바로 CPU 모델로
         last_err: Exception | None = None
         for dev in order:
             try:

@@ -167,3 +167,6 @@ h3 { font-size: 0.95rem; margin-top: 12px; }
   .join-code { margin-left: 0; }
   .finish-row button { margin-left: 0; width: 100%; }
 }
+
+.connect-form { display: flex; flex-direction: column; gap: 10px; max-width: 520px; }
+.connect-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }

@@ -63,11 +63,6 @@ export function MeetingView({ meetingId, role, env, onBack }: Props) {
         <Title meeting={meeting} onSaved={reload} />
         <span className={`badge ${meeting.status}`}>{STATUS_LABEL[meeting.status]}</span>
         <span className={`dot ${connected ? "on" : ""}`} title={connected ? "실시간 연결됨" : "연결 끊김 (자동 재연결 중)"} />
-        {meeting.status === "recording" && (
-          <div className="join-code" title="다른 기기에서 이 코드로 참여">
-            참여 코드 <b>{meeting.code}</b>
-          </div>
-        )}
       </div>
 
       {showRecorder && <RecorderPanel meeting={meeting} env={env} onFinished={reload} compact={role === "recorder"} />}

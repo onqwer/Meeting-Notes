@@ -1,24 +1,77 @@
-# 회의록 서버 실행 (처음이면 설치까지)
-#   .\start.ps1           → 서버 실행 (http://localhost:8000)
-#   .\start.ps1 -Tunnel   → 서버 + cloudflared https 터널 (폴드·아이패드 접속용)
-param([switch]$Tunnel)
+﻿# 회의록 서버 실행 (처음이면 설치까지)
+#   .\start.ps1           → 이 PC 혼자 사용: http://localhost:8000
+#   .\start.ps1 -Tunnel   → 폴드·아이패드도 연결 (https 터널 주소 표시)
+#   .\start.ps1 -SetPassword → 연결 비밀번호 바꾸기
+# GPU(NVIDIA)가 없는 그램에서도 그대로 동작합니다 (CPU 음성인식, 요약 LLM 없음).
+param([switch]$Tunnel, [switch]$SetPassword)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+$hasGpu = [bool](Get-Command nvidia-smi -ErrorAction SilentlyContinue)
+
+# ---------- 1. 파이썬 설치 ----------
 if (-not (Test-Path .venv)) {
-    Write-Host "[1/3] 파이썬 가상환경 만들기"
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+        Write-Host "파이썬이 없습니다. 아래 명령으로 설치한 뒤 새 터미널에서 다시 실행하세요." -ForegroundColor Yellow
+        Write-Host "  winget install --id Python.Python.3.11"
+        exit 1
+    }
+    Write-Host "[설치] 파이썬 패키지 설치 중 (처음 한 번, 몇 분 걸립니다)"
     python -m venv .venv
     .\.venv\Scripts\python -m pip install --upgrade pip
     .\.venv\Scripts\python -m pip install -r requirements.txt
+    if ($hasGpu) { .\.venv\Scripts\python -m pip install -r requirements-gpu.txt }
 }
-if (-not (Test-Path frontend\dist)) {
-    Write-Host "[2/3] PWA 빌드"
+
+# ---------- 2. 설정 파일(.env) ----------
+function Get-EnvValue($name) {
+    if (-not (Test-Path .env)) { return $null }
+    $line = Get-Content .env -Encoding UTF8 | Where-Object { $_ -match "^\s*$name\s*=" } | Select-Object -First 1
+    if ($line) { return ($line -split "=", 2)[1].Trim() } else { return $null }
+}
+function Set-EnvValue($name, $value) {
+    $lines = @()
+    if (Test-Path .env) { $lines = @(Get-Content .env -Encoding UTF8 | Where-Object { $_ -notmatch "^\s*$name\s*=" }) }
+    $lines += "$name=$value"
+    Set-Content .env $lines -Encoding UTF8
+}
+
+if (-not (Test-Path .env)) {
+    if (-not $hasGpu) {
+        # 그램 등 GPU 없는 PC: CPU 음성인식, 요약 LLM 끔
+        Set-EnvValue "WHISPER_DEVICE" "cpu"
+        Set-EnvValue "LLM_BASE_URL" ""
+        Write-Host "GPU가 없는 PC로 설정했습니다 (CPU 음성인식, 요약 없음)."
+    }
+}
+
+$pw = Get-EnvValue "ACCESS_PASSWORD"
+if ($SetPassword -or -not $pw) {
+    Write-Host ""
+    Write-Host "다른 기기(폴드·아이패드)가 이 PC에 연결할 때 쓸 비밀번호를 정하세요." -ForegroundColor Cyan
+    do { $pw = Read-Host "비밀번호 (4자 이상)" } while ($pw.Length -lt 4)
+    Set-EnvValue "ACCESS_PASSWORD" $pw
+    Write-Host "저장했습니다. 바꾸려면 .\start.ps1 -SetPassword"
+}
+
+# ---------- 3. 화면(PWA) ----------
+$hasUi = Test-Path frontend\dist
+if (-not $hasUi -and (Get-Command npm -ErrorAction SilentlyContinue)) {
+    Write-Host "[설치] 화면 빌드 중"
     Push-Location frontend
     npm install
     npm run build
     Pop-Location
+    $hasUi = $true
+}
+if ($hasUi) {
+    $openUrl = "http://localhost:8000"
+} else {
+    # Node가 없는 PC: 화면은 GitHub Pages에서 열고 서버만 이 PC에서 실행
+    $openUrl = "https://onqwer.github.io/Meeting-Notes/"
 }
 
+# ---------- 4. 터널 (선택) ----------
 if ($Tunnel) {
     # 설치 직후에는 열려 있던 터미널의 PATH에 없을 수 있어 기본 설치 위치도 찾는다
     $cf = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
@@ -37,16 +90,20 @@ if ($Tunnel) {
         Start-Sleep -Seconds 1
         try { $url = "https://" + (Invoke-RestMethod http://127.0.0.1:20241/quicktunnel -TimeoutSec 2).hostname } catch {}
     }
-    if ($url) {
-        Set-Clipboard $url
-        Write-Host ""
-        Write-Host "  서버 주소: $url   (클립보드에 복사됨)" -ForegroundColor Green
-        Write-Host "  폰·아이패드에서 https://onqwer.github.io/Meeting-Notes/ 를 열고 이 주소를 넣으세요."
-        Write-Host ""
-    } else {
-        Write-Host "터널 주소를 못 받았습니다. 작업 표시줄의 cloudflared 창에서 https://....trycloudflare.com 주소를 확인하세요."
-    }
 }
 
-Write-Host "[3/3] 서버 시작: http://localhost:8000"
+# ---------- 5. 안내 후 서버 시작 ----------
+Write-Host ""
+Write-Host "  이 PC에서 열기: $openUrl" -ForegroundColor Green
+if (-not $hasUi) { Write-Host "    (처음 열 때 서버 주소에 http://localhost:8000 입력)" }
+if ($Tunnel -and $url) {
+    Set-Clipboard $url
+    Write-Host "  폴드·아이패드: https://onqwer.github.io/Meeting-Notes/ → 서버 주소 $url (클립보드에 복사됨)" -ForegroundColor Green
+} elseif ($Tunnel) {
+    Write-Host "  터널 주소를 못 받았습니다. 작업 표시줄의 cloudflared 창을 확인하세요." -ForegroundColor Yellow
+}
+Write-Host "  비밀번호: .env 의 ACCESS_PASSWORD (바꾸기: .\start.ps1 -SetPassword)"
+Write-Host "  끄려면 Ctrl+C"
+Write-Host ""
+Start-Process $openUrl
 .\.venv\Scripts\python -m uvicorn backend.app:app --host 0.0.0.0 --port 8000

@@ -3,8 +3,10 @@ import {
   api,
   isStaticHost,
   normalizeServer,
+  savedKey,
   savedServer,
   serverBase,
+  setKey,
   setServer,
   STATUS_LABEL,
   testServer,
@@ -51,6 +53,14 @@ export function App() {
     }
   };
 
+  // 서버 주소(Pages에서 열었을 때)나 비밀번호가 필요하면 연결 화면부터 보여준다
+  const [needConnect, setNeedConnect] = useState(() => isStaticHost() && !serverBase());
+  useEffect(() => {
+    const on = () => setNeedConnect(true);
+    window.addEventListener("auth-required", on);
+    return () => window.removeEventListener("auth-required", on);
+  }, []);
+
   return (
     <div className="app">
       <header className="topbar">
@@ -65,7 +75,11 @@ export function App() {
           ))}
         </div>
       </header>
-      {meetingId ? (
+      {needConnect ? (
+        <main className="home">
+          <ConnectCard first />
+        </main>
+      ) : meetingId ? (
         <MeetingView key={meetingId} meetingId={meetingId} role={role} env={env} onBack={() => go(null)} />
       ) : (
         <Home role={role} onOpen={go} />
@@ -79,7 +93,6 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [unsent, setUnsent] = useState<Record<string, number>>({});
   const [title, setTitle] = useState("");
-  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -108,13 +121,6 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
 
   const canRecord = role !== "viewer";
 
-  if (isStaticHost() && !serverBase()) {
-    return (
-      <main className="home">
-        <ServerCard first />
-      </main>
-    );
-  }
 
   return (
     <main className="home">
@@ -162,20 +168,16 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
           </section>
         )}
         <section className="card">
-          <h2>참여 코드로 보기</h2>
-          <p className="muted">녹음 기기 화면의 4자리 코드를 입력하면 실시간 자막을 봅니다.</p>
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => onOpen((await api.byCode(code)).id));
-            }}
-          >
-            <input inputMode="numeric" maxLength={4} placeholder="0000" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} className="code-input" />
-            <button className="primary" disabled={busy || code.length !== 4}>
-              들어가기
-            </button>
-          </form>
+          <h2>진행 중인 회의</h2>
+          <p className="muted">다른 기기에서 녹음 중인 회의를 눌러 실시간 자막을 봅니다.</p>
+          {meetings.filter((m) => m.status === "recording").length === 0 && <p className="muted">지금 진행 중인 회의가 없습니다.</p>}
+          {meetings
+            .filter((m) => m.status === "recording")
+            .map((m) => (
+              <button key={m.id} className="primary" onClick={() => onOpen(m.id)}>
+                {m.title} 보기
+              </button>
+            ))}
         </section>
         <section className="card">
           <h2>녹음 파일로 만들기</h2>
@@ -197,7 +199,7 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
 
       {err && <p className="error">{err}</p>}
 
-      {isStaticHost() && <ServerCard />}
+      <ConnectCard />
 
       <section className="card">
         <h2>회의 목록</h2>
@@ -218,24 +220,28 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
   );
 }
 
-/** GitHub Pages에서 열었을 때: AI 서버(이 PC) 주소를 입력·확인 */
-function ServerCard({ first = false }: { first?: boolean }) {
-  const [value, setValue] = useState(savedServer());
+/** 연결 설정: 서버 주소(GitHub Pages에서 열었을 때만)와 미리 정한 비밀번호 */
+function ConnectCard({ first = false }: { first?: boolean }) {
+  const needServer = isStaticHost();
+  const [server, setServerInput] = useState(savedServer());
+  const [key, setKeyInput] = useState(savedKey());
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(first);
 
   const save = async () => {
-    const url = normalizeServer(value);
+    const url = needServer ? normalizeServer(server) : "";
     setBusy(true);
     setMsg("");
     try {
       if (location.protocol === "https:" && url.startsWith("http://") && !/\/\/(localhost|127\.0\.0\.1)/.test(url)) {
-        throw new Error("https 페이지에서는 https 서버 주소만 쓸 수 있습니다. 터널 주소(https://...trycloudflare.com)를 넣어 주세요.");
+        throw new Error("https 페이지에서는 https 서버 주소(터널)나 http://localhost:8000 만 쓸 수 있습니다.");
       }
-      const h = await testServer(url);
+      const h = await testServer(url, key);
       setServer(url);
+      setKey(key);
       setMsg(`연결됨 — 음성인식 ${h.stt.device ?? "준비 중"}`);
-      setTimeout(() => location.reload(), 600);
+      setTimeout(() => location.reload(), 500);
     } catch (e) {
       setMsg(`연결 실패: ${(e as Error).message}`);
     } finally {
@@ -243,23 +249,36 @@ function ServerCard({ first = false }: { first?: boolean }) {
     }
   };
 
+  if (!open) {
+    return (
+      <button className="link" onClick={() => setOpen(true)}>
+        연결 설정 (서버·비밀번호)
+      </button>
+    );
+  }
+
   return (
-    <section className={`card ${first ? "server-first" : ""}`}>
-      <h2>{first ? "AI 서버 연결" : "서버 주소"}</h2>
-      {first && (
-        <p className="muted">
-          녹음 전사와 요약은 PC(AI 서버)에서 처리합니다. PC에서 <code>start.ps1 -Tunnel</code>을 실행하고 표시되는 https 주소를 넣어 주세요.
-        </p>
-      )}
+    <section className="card">
+      <h2>{first ? "서버 연결" : "연결 설정"}</h2>
+      {first && <p className="muted">PC에서 정한 비밀번호를 입력하세요. 한 번 입력하면 이 기기에 저장됩니다.</p>}
       <form
-        className="row"
+        className="connect-form"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <input placeholder="https://xxxx.trycloudflare.com" value={value} onChange={(e) => setValue(e.target.value)} inputMode="url" autoCapitalize="off" autoCorrect="off" />
-        <button className="primary" disabled={busy || !value.trim()}>
+        {needServer && (
+          <label>
+            서버 주소
+            <input placeholder="http://localhost:8000 또는 https://xxxx.trycloudflare.com" value={server} onChange={(e) => setServerInput(e.target.value)} inputMode="url" autoCapitalize="off" autoCorrect="off" />
+          </label>
+        )}
+        <label>
+          비밀번호
+          <input type="password" value={key} onChange={(e) => setKeyInput(e.target.value)} autoComplete="current-password" />
+        </label>
+        <button className="primary" disabled={busy || (needServer && !server.trim())}>
           {busy ? "확인 중…" : "연결"}
         </button>
       </form>

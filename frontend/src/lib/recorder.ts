@@ -2,7 +2,7 @@
 // 청크마다 MediaRecorder를 새로 만들어(stop → start) 각 조각이 헤더가 있는 완전한 파일이 되게 한다.
 // (Safari는 timeslice 조각이 단독 재생 불가인 경우가 있어 이 방식이 안전하다.)
 // 모든 청크는 먼저 IndexedDB에 저장한 뒤 업로드하고, 실패하면 남겨 두었다가 재전송한다.
-import { api } from "./api";
+import { api, authHeaders } from "./api";
 import { chunkStore, type StoredChunk } from "./chunkStore";
 import type { RecorderOptions } from "./env";
 
@@ -38,10 +38,16 @@ async function uploadOne(c: StoredChunk, timeoutMs: number): Promise<boolean> {
   const fd = new FormData();
   fd.append("seq", String(c.seq));
   fd.append("file", c.blob, `chunk_${c.seq}.${extFor(c.mime)}`);
-  const res = await fetch(api.chunkUrl(c.meetingId), { method: "POST", body: fd, signal: timeoutSignal(timeoutMs) });
+  const res = await fetch(api.chunkUrl(c.meetingId), {
+    method: "POST",
+    body: fd,
+    headers: authHeaders(),
+    signal: timeoutSignal(timeoutMs),
+  });
+  if (res.status === 401) return false; // 비밀번호 문제: 청크는 버리지 않고 보관
   if (res.ok) return true;
   // 400/404/413 등은 재시도해도 같은 결과 → 버린다. 408/429/5xx는 재시도
-  return res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+  return res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429 && res.status !== 401;
 }
 
 /** 녹음기와 별개로, 특정 회의의 남은 청크를 순서대로 보내는 동기화기 */

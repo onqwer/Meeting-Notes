@@ -3,6 +3,7 @@
 실행: uvicorn backend.app:app --host 0.0.0.0 --port 8000
 """
 import asyncio
+import hmac
 import json
 import logging
 import re
@@ -12,7 +13,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -22,6 +23,21 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("app")
 
 app = FastAPI(title="Meeting Notes")
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    """ACCESS_PASSWORD가 설정돼 있으면 모든 /api 요청에 비밀번호를 요구한다.
+    헤더 X-Access-Key, 또는 SSE처럼 헤더를 못 붙이는 경우 ?key= 로 받는다.
+    (CORS 미들웨어가 바깥에 있도록 먼저 등록 → 401 응답에도 CORS 헤더가 붙는다)"""
+    if config.ACCESS_PASSWORD and request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        given = request.headers.get("x-access-key") or request.query_params.get("key") or ""
+        if not hmac.compare_digest(given.encode(), config.ACCESS_PASSWORD.encode()):
+            await asyncio.sleep(1)  # 무차별 대입 속도 늦추기
+            return JSONResponse({"detail": "비밀번호가 틀렸습니다."}, status_code=401)
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],

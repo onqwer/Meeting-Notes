@@ -50,7 +50,12 @@ export interface Health {
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (isStaticHost() && !serverBase()) throw new Error("서버 주소를 먼저 입력해 주세요.");
-  const res = await fetch(serverBase() + path, init);
+  const headers = { ...(init?.headers as Record<string, string> | undefined), ...authHeaders() };
+  const res = await fetch(serverBase() + path, { ...init, headers });
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("auth-required"));
+    throw new Error("비밀번호가 틀렸거나 바뀌었습니다. 다시 입력해 주세요.");
+  }
   if (!res.ok) {
     let detail = `${res.status}`;
     try {
@@ -89,7 +94,9 @@ export const api = {
     fd.append("title", title);
     return req<Meeting>("/api/upload", { method: "POST", body: fd });
   },
-  streamUrl: (id: string) => `${serverBase()}/api/meetings/${encodeURIComponent(id)}/stream`,
+  // EventSource는 헤더를 못 붙여서 비밀번호를 쿼리로 보낸다
+  streamUrl: (id: string) =>
+    `${serverBase()}/api/meetings/${encodeURIComponent(id)}/stream?key=${encodeURIComponent(savedKey())}`,
   chunkUrl: (id: string) => `${serverBase()}/api/meetings/${encodeURIComponent(id)}/chunks`,
 };
 
@@ -97,6 +104,25 @@ export const api = {
 // PC에서 서버가 직접 서비스하는 경우(localhost:8000, 터널 주소)는 같은 주소를 쓰고,
 // GitHub Pages처럼 화면만 따로 올라간 경우에는 사용자가 입력한 서버 주소(https 터널)를 쓴다.
 const SERVER_KEY = "meeting-notes.server";
+const PASSWORD_KEY = "meeting-notes.password";
+
+export function savedKey(): string {
+  try {
+    return localStorage.getItem(PASSWORD_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setKey(key: string): void {
+  try {
+    localStorage.setItem(PASSWORD_KEY, key);
+  } catch {
+    /* 저장 불가 */
+  }
+}
+
+export const authHeaders = (): Record<string, string> => (savedKey() ? { "X-Access-Key": savedKey() } : {});
 
 export const isStaticHost = () => location.hostname.endsWith("github.io");
 
@@ -128,8 +154,12 @@ export function setServer(url: string): void {
 }
 
 /** 서버 주소가 맞는지 /api/health로 확인 */
-export async function testServer(base: string): Promise<Health> {
-  const res = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout?.(8000) });
+export async function testServer(base: string, key: string): Promise<Health> {
+  const res = await fetch(`${base}/api/health`, {
+    headers: key ? { "X-Access-Key": key } : {},
+    signal: AbortSignal.timeout?.(8000),
+  });
+  if (res.status === 401) throw new Error("비밀번호가 틀렸습니다.");
   if (!res.ok) throw new Error(`서버 응답 ${res.status}`);
   return res.json();
 }
