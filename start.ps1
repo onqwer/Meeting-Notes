@@ -20,11 +20,17 @@ if (-not (Test-Path frontend\dist)) {
 }
 
 if ($Tunnel) {
-    if (-not (Get-Command cloudflared -ErrorAction SilentlyContinue)) {
+    # 설치 직후에는 열려 있던 터미널의 PATH에 없을 수 있어 기본 설치 위치도 찾는다
+    $cf = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
+    if (-not $cf) {
+        $cf = @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if (-not $cf) {
         Write-Host "cloudflared가 없습니다. 설치: winget install --id Cloudflare.cloudflared"
         exit 1
     }
-    Start-Process cloudflared -ArgumentList "tunnel", "--url", "http://localhost:8000"
+    Start-Process $cf -ArgumentList "tunnel", "--url", "http://localhost:8000"
     Write-Host "터널 창에 표시되는 https://....trycloudflare.com 주소를 폴드·아이패드에서 여세요."
 }
 
