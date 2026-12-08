@@ -58,7 +58,10 @@ object Store {
         reload()
         for (m in _meetings.value) {
             if (m.status == Status.RECORDING) save(m.copy(status = Status.RECORDED, durationSec = audioSeconds(m.id)))
-            if (m.status == Status.PROCESSING || m.status == Status.QUEUED) save(m.copy(status = Status.FAILED, error = "앱이 중간에 종료되었습니다. 다시 만들어 주세요."))
+            if (m.status == Status.PROCESSING || m.status == Status.QUEUED) {
+                val last = Diag.text().lines().filter { it.contains("[") || it.contains("종료 사유") }.takeLast(4).joinToString("\n")
+                save(m.copy(status = Status.FAILED, error = "앱이 중간에 종료되었습니다. 모델 관리 → 진단 기록을 보내 주세요.\n$last"))
+            }
         }
     }
 

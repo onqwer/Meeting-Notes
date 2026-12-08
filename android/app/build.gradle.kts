@@ -25,9 +25,10 @@ android {
         applicationId = "com.onqwer.meetingnotes.fold"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
-        ndk { abiFilters += listOf("arm64-v8a") } // 폴드(arm64)만: APK 크기 절약
+        versionCode = 2
+        versionName = "0.1.1"
+        // 폴드(arm64)만: APK 크기 절약. 그램 에뮬레이터 시험용 빌드는 -Pemulator 로 x86_64도 넣는다
+        ndk { abiFilters += if (project.hasProperty("emulator")) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
     }
 
     signingConfigs {
@@ -51,7 +52,7 @@ android {
         jniLibs {
             useLegacyPackaging = false
             // 폴드(arm64)만 넣는다. sherpa AAR의 x86용 libonnxruntime.so가 onnxruntime-android 것과 겹치는 것도 피한다
-            excludes += listOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**")
+            excludes += listOf("lib/x86/**", "lib/armeabi-v7a/**") + if (project.hasProperty("emulator")) emptyList() else listOf("lib/x86_64/**")
         }
     }
 }

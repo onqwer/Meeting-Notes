@@ -79,10 +79,12 @@ object Diarizer {
             ),
         )
         try {
-            val segs = sd.processWithCallback(audio, { done, total, _ ->
-                if (total > 0) progress(done.toFloat() / total)
-                0
-            }, 0L)
+            // processWithCallback은 쓰지 않는다: sherpa JNI가 콜백에서 invoke(IIJ)Ljava/lang/Integer; 를 찾는데,
+            // Kotlin 2.0 람다(invokedynamic)에는 그 메서드가 없어 네이티브에서 앱이 강제 종료된다.
+            // 화자분리는 녹음 길이의 약 1/10 시간이면 끝나므로 진행률 없이 돌린다.
+            progress(0.05f)
+            val segs = sd.process(audio)
+            progress(1f)
             return segs.map { Turn(it.start, it.end, it.speaker) }
         } finally { sd.release() }
     }
@@ -92,29 +94,37 @@ object Diarizer {
 object Pipeline {
     fun process(meetingId: String, engine: Engine, useDiarization: Boolean, cancelled: () -> Boolean, report: (String, Float) -> Unit) {
         val m = Store.get(meetingId) ?: error("회의를 찾을 수 없습니다.")
+        Diag.log("[처리 시작] $meetingId 엔진=$engine 화자분리=$useDiarization 인원=${m.numSpeakers}")
         report("녹음 불러오는 중", 0f)
         val audio = Wav.read16k(Store.audio(meetingId))
         val total = audio.size / 16000f
+        Diag.log("[녹음] ${"%.1f".format(total)}초")
         if (total < 1f) error("녹음이 너무 짧습니다.")
 
         val turns: List<Turn> = if (useDiarization && Models.isInstalled(Models.DIARIZATION) && m.numSpeakers != 1) {
             report("화자 나누는 중", 0f)
+            Diag.log("[화자분리] 시작")
             val t = Diarizer.run(audio, m.numSpeakers) { report("화자 나누는 중", it * 0.3f) }
+            Diag.log("[화자분리] 끝: 구간 ${t.size}개, 화자 ${t.map { it.speaker }.distinct().size}명")
             Segments.prepare(Segments.renumber(t))
         } else Segments.fixed(total)
         if (cancelled()) error("취소됨")
         if (turns.isEmpty()) error("말소리를 찾지 못했습니다.")
 
         report("음성인식 준비 중", 0.3f)
+        Diag.log("[음성인식] 모델 불러오기: ${engine.label}")
         val utts = ArrayList<Utterance>()
         val asr: Asr = if (engine == Engine.NANO) NanoAsr() else ZipformerAsr()
+        Diag.log("[음성인식] 모델 준비 완료, 구간 ${turns.size}개")
         asr.use {
             val spoken = turns.sumOf { (it.end - it.start).toDouble() }.toFloat().coerceAtLeast(1f)
             var doneSec = 0f
             val t0 = System.currentTimeMillis()
             for (t in turns) {
                 if (cancelled()) error("취소됨")
+                if (utts.isEmpty()) Diag.log("[음성인식] 첫 구간 ${"%.1f".format(t.start)}~${"%.1f".format(t.end)}초")
                 val text = asr.transcribe(Segments.slice(audio, t.start, t.end))
+                if (utts.isEmpty()) Diag.log("[음성인식] 첫 구간 결과: ${text.take(40)}")
                 if (text.isNotBlank()) utts.add(Utterance(t.start, t.end, t.speaker, text))
                 doneSec += t.end - t.start
                 val frac = doneSec / spoken
@@ -123,6 +133,7 @@ object Pipeline {
                 report(if (left >= 0) "음성인식 중 · 약 ${left / 60}분 ${left % 60}초 남음" else "음성인식 중", 0.3f + 0.7f * frac)
             }
         }
+        Diag.log("[음성인식] 끝: 발화 ${utts.size}개")
         Store.saveUtterances(meetingId, utts)
         Store.update(meetingId) { it.copy(engine = engine.label + if (useDiarization) " + 화자분리" else "", durationSec = total) }
         Store.rebuildMinutes(meetingId)

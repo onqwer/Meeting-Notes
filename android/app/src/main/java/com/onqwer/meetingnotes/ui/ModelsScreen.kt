@@ -52,6 +52,18 @@ fun ModelsScreen(onBack: () -> Unit) {
             }
             Text("모든 모델은 무료 오픈소스이며, 받은 뒤에는 녹음이 폰 밖으로 나가지 않습니다.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Panel {
+                Text("진단 기록", fontWeight = FontWeight.SemiBold)
+                Text("앱이 멈추거나 꺼질 때 원인을 찾는 기록입니다 (녹음 내용은 들어가지 않음).",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Text(com.onqwer.meetingnotes.Diag.text().lines().takeLast(12).joinToString("\n"), fontSize = 11.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                TextButton(onClick = {
+                    ctx.startActivity(android.content.Intent.createChooser(
+                        android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, com.onqwer.meetingnotes.Diag.text().takeLast(20000)), "진단 기록 보내기"))
+                }) { Text("진단 기록 보내기") }
+            }
         }
     }
 }

@@ -7,6 +7,7 @@ import android.app.NotificationManager
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Diag.init(this)
         Store.init(this)
         Models.init(this)
         val nm = getSystemService(NotificationManager::class.java)
