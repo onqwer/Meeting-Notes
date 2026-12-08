@@ -30,8 +30,22 @@ if ($Tunnel) {
         Write-Host "cloudflared가 없습니다. 설치: winget install --id Cloudflare.cloudflared"
         exit 1
     }
-    Start-Process $cf -ArgumentList "tunnel", "--url", "http://localhost:8000"
-    Write-Host "터널 창에 표시되는 https://....trycloudflare.com 주소를 폴드·아이패드에서 여세요."
+    Start-Process $cf -ArgumentList "tunnel", "--metrics", "127.0.0.1:20241", "--url", "http://localhost:8000" -WindowStyle Minimized
+    Write-Host "터널 주소 받는 중..."
+    $url = $null
+    for ($i = 0; $i -lt 30 -and -not $url; $i++) {
+        Start-Sleep -Seconds 1
+        try { $url = "https://" + (Invoke-RestMethod http://127.0.0.1:20241/quicktunnel -TimeoutSec 2).hostname } catch {}
+    }
+    if ($url) {
+        Set-Clipboard $url
+        Write-Host ""
+        Write-Host "  서버 주소: $url   (클립보드에 복사됨)" -ForegroundColor Green
+        Write-Host "  폰·아이패드에서 https://onqwer.github.io/Meeting-Notes/ 를 열고 이 주소를 넣으세요."
+        Write-Host ""
+    } else {
+        Write-Host "터널 주소를 못 받았습니다. 작업 표시줄의 cloudflared 창에서 https://....trycloudflare.com 주소를 확인하세요."
+    }
 }
 
 Write-Host "[3/3] 서버 시작: http://localhost:8000"
