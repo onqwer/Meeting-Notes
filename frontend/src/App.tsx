@@ -1,5 +1,16 @@
 import { useEffect, useState } from "react";
-import { api, STATUS_LABEL, type Health, type Meeting } from "./lib/api";
+import {
+  api,
+  isStaticHost,
+  normalizeServer,
+  savedServer,
+  serverBase,
+  setServer,
+  STATUS_LABEL,
+  testServer,
+  type Health,
+  type Meeting,
+} from "./lib/api";
 import { chunkStore } from "./lib/chunkStore";
 import { defaultRole, detectEnv, ROLE_LABEL, type Role } from "./lib/env";
 import { MeetingView } from "./components/MeetingView";
@@ -97,6 +108,14 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
 
   const canRecord = role !== "viewer";
 
+  if (isStaticHost() && !serverBase()) {
+    return (
+      <main className="home">
+        <ServerCard first />
+      </main>
+    );
+  }
+
   return (
     <main className="home">
       <section className="card env">
@@ -178,6 +197,8 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
 
       {err && <p className="error">{err}</p>}
 
+      {isStaticHost() && <ServerCard />}
+
       <section className="card">
         <h2>회의 목록</h2>
         {meetings.length === 0 && <p className="muted">아직 회의가 없습니다.</p>}
@@ -194,5 +215,55 @@ function Home({ role, onOpen }: { role: Role; onOpen: (id: string) => void }) {
         </ul>
       </section>
     </main>
+  );
+}
+
+/** GitHub Pages에서 열었을 때: AI 서버(이 PC) 주소를 입력·확인 */
+function ServerCard({ first = false }: { first?: boolean }) {
+  const [value, setValue] = useState(savedServer());
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    const url = normalizeServer(value);
+    setBusy(true);
+    setMsg("");
+    try {
+      if (location.protocol === "https:" && url.startsWith("http://") && !/\/\/(localhost|127\.0\.0\.1)/.test(url)) {
+        throw new Error("https 페이지에서는 https 서버 주소만 쓸 수 있습니다. 터널 주소(https://...trycloudflare.com)를 넣어 주세요.");
+      }
+      const h = await testServer(url);
+      setServer(url);
+      setMsg(`연결됨 — 음성인식 ${h.stt.device ?? "준비 중"}`);
+      setTimeout(() => location.reload(), 600);
+    } catch (e) {
+      setMsg(`연결 실패: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className={`card ${first ? "server-first" : ""}`}>
+      <h2>{first ? "AI 서버 연결" : "서버 주소"}</h2>
+      {first && (
+        <p className="muted">
+          녹음 전사와 요약은 PC(AI 서버)에서 처리합니다. PC에서 <code>start.ps1 -Tunnel</code>을 실행하고 표시되는 https 주소를 넣어 주세요.
+        </p>
+      )}
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <input placeholder="https://xxxx.trycloudflare.com" value={value} onChange={(e) => setValue(e.target.value)} inputMode="url" autoCapitalize="off" autoCorrect="off" />
+        <button className="primary" disabled={busy || !value.trim()}>
+          {busy ? "확인 중…" : "연결"}
+        </button>
+      </form>
+      {msg && <p className={msg.startsWith("연결됨") ? "muted" : "error"}>{msg}</p>}
+    </section>
   );
 }

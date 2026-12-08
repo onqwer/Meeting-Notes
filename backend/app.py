@@ -22,7 +22,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("app")
 
 app = FastAPI(title="Meeting Notes")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
+    allow_private_network=True,  # GitHub Pages(https) 화면 → 이 PC 서버(localhost) 호출 허용
+)
+
 
 _finalize_sem = asyncio.Semaphore(1)  # 8GB VRAM: 최종 처리는 한 번에 한 건
 _summary_tasks: dict[str, asyncio.Task] = {}

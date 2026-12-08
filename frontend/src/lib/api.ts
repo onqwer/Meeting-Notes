@@ -49,7 +49,8 @@ export interface Health {
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  if (isStaticHost() && !serverBase()) throw new Error("서버 주소를 먼저 입력해 주세요.");
+  const res = await fetch(serverBase() + path, init);
   if (!res.ok) {
     let detail = `${res.status}`;
     try {
@@ -88,6 +89,47 @@ export const api = {
     fd.append("title", title);
     return req<Meeting>("/api/upload", { method: "POST", body: fd });
   },
-  streamUrl: (id: string) => `/api/meetings/${encodeURIComponent(id)}/stream`,
-  chunkUrl: (id: string) => `/api/meetings/${encodeURIComponent(id)}/chunks`,
+  streamUrl: (id: string) => `${serverBase()}/api/meetings/${encodeURIComponent(id)}/stream`,
+  chunkUrl: (id: string) => `${serverBase()}/api/meetings/${encodeURIComponent(id)}/chunks`,
 };
+
+// ---- 서버 주소 ----
+// PC에서 서버가 직접 서비스하는 경우(localhost:8000, 터널 주소)는 같은 주소를 쓰고,
+// GitHub Pages처럼 화면만 따로 올라간 경우에는 사용자가 입력한 서버 주소(https 터널)를 쓴다.
+const SERVER_KEY = "meeting-notes.server";
+
+export const isStaticHost = () => location.hostname.endsWith("github.io");
+
+export function savedServer(): string {
+  try {
+    return localStorage.getItem(SERVER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function serverBase(): string {
+  return savedServer().replace(/\/+$/, "");
+}
+
+export function normalizeServer(input: string): string {
+  let v = input.trim().replace(/\/+$/, "").replace(/\/api$/, "");
+  if (v && !/^https?:\/\//i.test(v)) v = `https://${v}`;
+  return v;
+}
+
+export function setServer(url: string): void {
+  try {
+    if (url) localStorage.setItem(SERVER_KEY, url);
+    else localStorage.removeItem(SERVER_KEY);
+  } catch {
+    /* 사생활 보호 모드: 이번 세션 동안만 유지되지 않음 */
+  }
+}
+
+/** 서버 주소가 맞는지 /api/health로 확인 */
+export async function testServer(base: string): Promise<Health> {
+  const res = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout?.(8000) });
+  if (!res.ok) throw new Error(`서버 응답 ${res.status}`);
+  return res.json();
+}
