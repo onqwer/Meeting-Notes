@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 단색 원 + 말풍선 줄 3개 (강조 1색 + 흰색) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FF2F5BD3" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M30,36h48a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4H46l-10,9v-9h-6a4,4 0,0 1,-4 -4V40a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#FF2F5BD3" android:pathData="M36,45h36v4H36zM36,53h28v4H36zM36,61h18v4H36z" />
+</vector>
