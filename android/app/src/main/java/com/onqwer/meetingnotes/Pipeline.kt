@@ -73,17 +73,20 @@ object Diarizer {
                     numThreads = THREADS,
                 ),
                 embedding = SpeakerEmbeddingExtractorConfig(model = Models.file(p, "embedding.onnx").path, numThreads = THREADS),
-                clustering = FastClusteringConfig(numClusters = if (numSpeakers > 0) numSpeakers else -1, threshold = 0.5f),
+                clustering = FastClusteringConfig(
+                    numClusters = if (numSpeakers > 0) numSpeakers else -1,
+                    threshold = Segments.autoThreshold(audio.size / 16000f),
+                ),
                 minDurationOn = 0.3f,
                 minDurationOff = 0.5f,
             ),
         )
         try {
-            // processWithCallback은 쓰지 않는다: sherpa JNI가 콜백에서 invoke(IIJ)Ljava/lang/Integer; 를 찾는데,
-            // Kotlin 2.0 람다(invokedynamic)에는 그 메서드가 없어 네이티브에서 앱이 강제 종료된다.
-            // 화자분리는 녹음 길이의 약 1/10 시간이면 끝나므로 진행률 없이 돌린다.
-            progress(0.05f)
-            val segs = sd.process(audio)
+            // 진행률 콜백은 Kotlin 람다가 아니라 Java 클래스(DiarProgress)로 넘긴다.
+            // sherpa JNI가 invoke(IIJ)Ljava/lang/Integer; 를 찾는데 Kotlin 2.0 람다에는 없어 강제 종료됐었다.
+            val segs = sd.processWithCallback(audio, DiarProgress { done, total ->
+                if (total > 0) progress(done.toFloat() / total)
+            }, 0L)
             progress(1f)
             return segs.map { Turn(it.start, it.end, it.speaker) }
         } finally { sd.release() }
@@ -104,9 +107,23 @@ object Pipeline {
         val turns: List<Turn> = if (useDiarization && Models.isInstalled(Models.DIARIZATION) && m.numSpeakers != 1) {
             report("화자 나누는 중", 0f)
             Diag.log("[화자분리] 시작")
-            val t = Diarizer.run(audio, m.numSpeakers) { report("화자 나누는 중", it * 0.3f) }
+            val d0 = System.currentTimeMillis()
+            var lastReport = 0L
+            val t = Diarizer.run(audio, m.numSpeakers) { f ->
+                val now = System.currentTimeMillis()
+                if (now - lastReport < 500 && f < 1f) return@run // 네이티브가 수천 번 부를 수 있어 0.5초에 한 번만 알림 갱신
+                lastReport = now
+                val el = (System.currentTimeMillis() - d0) / 1000f
+                val left = if (f > 0.03f) (el / f - el).toInt() else -1
+                report(if (left >= 0) "화자 나누는 중 · 약 ${left / 60}분 ${left % 60}초 남음" else "화자 나누는 중", f * 0.3f)
+            }
+            Diag.log("[화자분리] ${(System.currentTimeMillis() - d0) / 1000}초 걸림")
             Diag.log("[화자분리] 끝: 구간 ${t.size}개, 화자 ${t.map { it.speaker }.distinct().size}명")
-            Segments.prepare(Segments.renumber(t))
+            // 자동일 때는 짧게만 나온 '화자'를 주변 주요 화자로 합친다 (같은 사람이 여럿으로 쪼개지는 것 보정)
+            val fixed = if (m.numSpeakers > 0) t else Segments.mergeMinorSpeakers(t).also {
+                Diag.log("[화자분리] 보정 후 화자 ${it.map { x -> x.speaker }.distinct().size}명")
+            }
+            Segments.prepare(Segments.renumber(fixed))
         } else Segments.fixed(total)
         if (cancelled()) error("취소됨")
         if (turns.isEmpty()) error("말소리를 찾지 못했습니다.")

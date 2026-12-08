@@ -18,6 +18,29 @@ class EngineTest {
     }
 
     @Test
+    fun mergeMinorSpeakersReassignsToNeighbours() {
+        // 두 사람(0,1) + 짧게 끼어든 가짜 화자 7, 9
+        val t = listOf(
+            Turn(0f, 30f, 0), Turn(30f, 31f, 7), Turn(31f, 60f, 1), Turn(60f, 62f, 9), Turn(62f, 100f, 0), Turn(100f, 130f, 1),
+        )
+        val m = Segments.mergeMinorSpeakers(t)
+        assertEquals(setOf(0, 1), m.map { it.speaker }.toSet())
+        assertEquals(0, m[1].speaker) // 30~31초는 바로 앞 화자 0 구간에 가장 가까움
+        assertTrue(m[3].speaker in setOf(0, 1)) // 60~62초는 앞(1)·뒤(0) 구간과 같은 거리
+        // 70명으로 쪼개져도 8명 이하로 줄인다
+        val many = (0 until 70).map { Turn(it * 10f, it * 10f + 9f, it) } + listOf(Turn(700f, 1300f, 0), Turn(1300f, 1800f, 1))
+        assertTrue(Segments.mergeMinorSpeakers(many).map { it.speaker }.toSet().size <= 8)
+    }
+
+    @Test
+    fun sameNameMergesSpeakersInMinutes() {
+        val utts = listOf(Utterance(0f, 5f, 0, "안녕하세요."), Utterance(5f, 9f, 2, "네 반갑습니다."), Utterance(9f, 12f, 3, "이어서 말하겠습니다."))
+        val md = Minutes.markdown(Minutes.Info("t", 0L, 12f, "nano", mapOf(2 to "박팀장", 3 to "박팀장")), utts)
+        assertTrue(md.contains("참석(화자): 화자 1 (00:05), 박팀장 (00:07)"), md)
+        assertEquals(1, md.lines().count { it.startsWith("**박팀장**") }) // 이어지는 같은 사람 발화는 한 문단
+    }
+
+    @Test
     fun minutesExtraction() {
         val utts = listOf(
             Utterance(0f, 5f, 0, "안녕하세요. 오늘은 배포 일정을 논의하겠습니다."),

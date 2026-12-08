@@ -44,7 +44,19 @@ object Minutes {
         return out
     }
 
-    fun markdown(info: Info, utts: List<Utterance>): String {
+    /** 같은 이름을 붙인 화자들은 한 사람으로 본다 (자동 화자 나누기가 한 사람을 여럿으로 나눴을 때 고치는 방법). */
+    fun mergeByName(info: Info, utts: List<Utterance>): List<Utterance> {
+        val canon = HashMap<String, Int>()
+        val map = HashMap<Int, Int>()
+        for (s in utts.map { it.speaker }.distinct().sorted()) {
+            val n = info.speakerNames[s]?.trim().orEmpty()
+            map[s] = if (n.isEmpty()) s else canon.getOrPut(n) { s }
+        }
+        return utts.map { it.copy(speaker = map[it.speaker] ?: it.speaker) }
+    }
+
+    fun markdown(info: Info, rawUtts: List<Utterance>): String {
+        val utts = mergeByName(info, rawUtts)
         val paras = Segments.paragraphs(utts)
         val speakers = paras.map { it.speaker }.distinct().sorted()
         val talk = HashMap<Int, Float>()

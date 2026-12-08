@@ -127,7 +127,9 @@ private fun ProcessPanel(id: String, numSpeakers: Int, installed: Set<String>, r
     var engine by remember { mutableStateOf(engines.firstOrNull()) }
     val canDiarize = Models.DIARIZATION.id in installed
     var diarize by remember { mutableStateOf(canDiarize) }
-    var speakers by remember { mutableIntStateOf(numSpeakers) }
+    val prefs = remember { ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) }
+    // 참석 인원: 이 회의에 정한 값 → 지난번에 고른 값 → 2명
+    var speakers by remember { mutableIntStateOf(if (numSpeakers > 0) numSpeakers else prefs.getInt("lastSpeakers", 2)) }
     Panel {
         Text(if (rerun) "다시 만들기" else "회의록 만들기", fontWeight = FontWeight.SemiBold)
         if (engines.isEmpty()) {
@@ -143,14 +145,20 @@ private fun ProcessPanel(id: String, numSpeakers: Int, installed: Set<String>, r
             Switch(checked = diarize && canDiarize, onCheckedChange = { diarize = it }, enabled = canDiarize)
         }
         if (diarize && canDiarize) {
-            Text("참석 인원 (알면 정확해집니다)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Text("말한 사람 수", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (listOf(0) + (2..6)).forEach { n ->
-                    FilterChip(selected = speakers == n, onClick = { speakers = n }, label = { Text(if (n == 0) "자동" else "${n}명") })
+                ((2..6) + listOf(0)).forEach { n ->
+                    FilterChip(selected = speakers == n, onClick = { speakers = n }, label = { Text(if (n == 0) "모름" else "${n}명") })
                 }
             }
+            Text(
+                if (speakers == 0) "모름(자동)은 한 사람이 여러 명으로 나뉠 수 있습니다. 결과에서 같은 이름을 붙이면 합쳐집니다."
+                else "정한 인원수에 맞춰 나눕니다. 가장 정확한 방법입니다.",
+                color = if (speakers == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+            )
         }
         Button(onClick = {
+            if (speakers > 0) prefs.edit().putInt("lastSpeakers", speakers).apply()
             Store.update(id) { it.copy(numSpeakers = speakers) }
             WorkService.enqueue(ctx, Job.Process(id, engine ?: Engine.NANO, diarize && canDiarize))
         }, modifier = Modifier.fillMaxWidth()) { Text(if (rerun) "다시 만들기" else "회의록 만들기") }
@@ -162,15 +170,18 @@ private fun ProcessPanel(id: String, numSpeakers: Int, installed: Set<String>, r
 @Composable
 private fun SpeakerEditor(id: String, onSaved: () -> Unit) {
     val m = Store.get(id) ?: return
-    val speakers = remember(id) { Store.utterances(id).map { it.speaker }.distinct().sorted() }
+    val talk = remember(id) { Store.utterances(id).groupBy { it.speaker }.mapValues { (_, v) -> v.sumOf { (it.end - it.start).toDouble() }.toFloat() } }
+    val speakers = remember(id) { talk.entries.sortedByDescending { it.value }.map { it.key } }
     val names = remember(id) { mutableStateMapOf<Int, String>().apply { putAll(m.speakerNames) } }
     var title by remember(id) { mutableStateOf(m.title) }
     val samples = remember(id) { Store.utterances(id).groupBy { it.speaker }.mapValues { (_, v) -> v.maxByOrNull { it.text.length }?.text ?: "" } }
     Panel {
         OutlinedTextField(title, { title = it }, label = { Text("회의 제목") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Text("같은 사람이 여러 화자로 나뉘었으면 같은 이름을 넣으세요. 회의록에서 한 사람으로 합쳐집니다.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         speakers.forEach { s ->
             Column {
-                OutlinedTextField(names[s] ?: "", { names[s] = it }, label = { Text("화자 ${s + 1}") },
+                OutlinedTextField(names[s] ?: "", { names[s] = it }, label = { Text("화자 ${s + 1} · ${fmtDuration(talk[s] ?: 0f)} 말함") },
                     placeholder = { Text("이름") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Text("예: “${samples[s].orEmpty().take(60)}”", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
                     modifier = Modifier.padding(start = 4.dp, top = 2.dp))

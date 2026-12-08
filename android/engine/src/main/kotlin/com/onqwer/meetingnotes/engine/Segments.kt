@@ -45,6 +45,36 @@ object Segments {
         return out
     }
 
+    /**
+     * 자동 화자 수일 때 과분할 보정: 말한 시간이 짧은 '화자'(minSec 미만이거나 전체 발화의 minFrac 미만)를
+     * 시간상 가장 가까운 주요 화자 구간의 화자로 바꾼다. maxSpeakers를 넘으면 말한 시간이 긴 순서로 남긴다.
+     */
+    fun mergeMinorSpeakers(turns: List<Turn>, minSec: Float = 10f, minFrac: Float = 0.03f, maxSpeakers: Int = 8): List<Turn> {
+        if (turns.isEmpty()) return turns
+        val talk = HashMap<Int, Float>()
+        for (t in turns) talk[t.speaker] = (talk[t.speaker] ?: 0f) + (t.end - t.start)
+        val total = talk.values.sum()
+        val ranked = talk.entries.sortedByDescending { it.value }.map { it.key }
+        val major = ranked.filter { (talk[it] ?: 0f) >= minSec && (talk[it] ?: 0f) >= minFrac * total }.take(maxSpeakers).toSet()
+            .ifEmpty { setOf(ranked.first()) }
+        val majors = turns.filter { it.speaker in major }.sortedBy { it.start }
+        return turns.map { t ->
+            if (t.speaker in major) t
+            else {
+                val mid = (t.start + t.end) / 2
+                val near = majors.minByOrNull { m -> if (mid in m.start..m.end) 0f else minOf(kotlin.math.abs(m.start - mid), kotlin.math.abs(m.end - mid)) }
+                t.copy(speaker = near?.speaker ?: ranked.first())
+            }
+        }
+    }
+
+    /** 자동 화자 수 판정 기준값: 긴 녹음일수록 같은 사람이 여러 명으로 쪼개지기 쉬워 높인다 (그램 시험으로 정함). */
+    fun autoThreshold(seconds: Float): Float = when {
+        seconds < 120f -> 0.55f
+        seconds < 600f -> 0.7f
+        else -> 0.8f
+    }
+
     /** 화자 번호를 처음 말한 순서대로 0,1,2…로 다시 매긴다. */
     fun renumber(turns: List<Turn>): List<Turn> {
         val map = LinkedHashMap<Int, Int>()
